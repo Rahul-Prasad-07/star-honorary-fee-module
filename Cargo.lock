@@ -1058,6 +1058,7 @@ dependencies = [
  "anchor-lang",
  "anchor-spl",
  "cp-amm",
+ "ruint",
 ]
 
 [[package]]

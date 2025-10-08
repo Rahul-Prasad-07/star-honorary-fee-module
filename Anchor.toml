@@ -5,16 +5,16 @@ anchor_version = "0.31.0"
 resolution = true
 skip-lint = false
 
-[programs.localnet]
+[programs.devnet]
 cp_amm = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG"
-honorary_lp = "FvtoHMQ2BakPHqGSvCoKmdyDN3rNruPqEZuFqAYCwPjz"
+honorary_lp = "9z9a3gkZZk4qZyfLEiN9D9w5m7bSsV6Qdduauj9Ntyt7"
 
 [registry]
 url = "https://api.apr.dev"
 
 [provider]
-cluster = "localnet"
-wallet = "keys/local/deployer-keypair.json"
+cluster = "devnet"
+wallet = "keys/devnet/deployer-keypair.json"
 
 [scripts]
 test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
