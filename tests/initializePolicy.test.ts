@@ -31,6 +31,7 @@ const HONORARY_LP_PROGRAM_ID = new PublicKey("9z9a3gkZZk4qZyfLEiN9D9w5m7bSsV6Qdd
 const MIN_SQRT_PRICE = new BN("4295048016");
 const MAX_SQRT_PRICE = new BN("79226673521066979257578248091");
 const MIN_LP_AMOUNT = new BN("1844674407370955161600");
+const tokenProgram = TOKEN_2022_PROGRAM_ID; // Use Token-2022 for better compatibility
 
 // PDA Derivation Functions
 function deriveHonoraryAuthority(pool: PublicKey): [PublicKey, number] {
@@ -66,6 +67,13 @@ function derivePoolAuthority(): [PublicKey, number] {
     [Buffer.from("pool_authority")],
     CP_AMM_PROGRAM_ID
   );
+}
+
+function deriveEventAuthority(): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("__event_authority")],
+    CP_AMM_PROGRAM_ID
+  )[0];
 }
 
 // These PDA functions are not currently used but kept for reference:
@@ -118,18 +126,18 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
   let provider: AnchorProvider;
   let honoraryProgram: Program<HonoraryLp>;
   let cpAmmProgram: Program<CpAmm>;
-  
+
   // Test accounts
   let deployer: Keypair;
   let creator: Keypair;
-  
+
   // Use existing devnet pool (SOL/USDC or any meteora pool)
   // You can find pools at: https://app.meteora.ag/pools/dynamic
   let pool: PublicKey;
   let baseMint: PublicKey;
   let quoteMint: PublicKey;
 
-  before("Setup programs and accounts", async function() {
+  before("Setup programs and accounts", async function () {
     this.timeout(120000); // 2 minutes for setup
 
     // Load deployer keypair
@@ -181,25 +189,25 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
     console.log("✅ Creator (deployer):", creator.publicKey.toString());
   });
 
-  it("Step 1: Find existing CP-AMM pool on devnet", async function() {
+  it("Step 1: Find existing CP-AMM pool on devnet", async function () {
     this.timeout(60000);
 
     console.log("🔍 Searching for CP-AMM pools on devnet...");
-    
+
     // Get all pool accounts
     const pools = await cpAmmProgram.account.pool.all();
-    
+
     if (pools.length === 0) {
       throw new Error("No pools found on devnet. Please create a pool first or use a different approach.");
     }
 
     console.log(`✅ Found ${pools.length} pools on devnet`);
-    
+
     // Use the first pool
     const firstPool = pools[0];
     pool = firstPool.publicKey;
     const poolData = firstPool.account;
-    
+
     baseMint = poolData.tokenAMint;
     quoteMint = poolData.tokenBMint;
 
@@ -211,16 +219,16 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
     console.log("   Sqrt Price:", poolData.sqrtPrice.toString());
   });
 
-  it("Step 2: Create token accounts for creator", async function() {
+  it("Step 2: Create token accounts for creator", async function () {
     this.timeout(60000);
 
     // Check if tokens are Token-2022 or regular Token Program
     const baseMintInfo = await connection.getAccountInfo(baseMint);
     const quoteMintInfo = await connection.getAccountInfo(quoteMint);
-    
+
     const isBaseToken2022 = baseMintInfo?.owner.equals(TOKEN_2022_PROGRAM_ID) ?? false;
     const isQuoteToken2022 = quoteMintInfo?.owner.equals(TOKEN_2022_PROGRAM_ID) ?? false;
-    
+
     console.log("Token program detection:");
     console.log("  Base token program:", isBaseToken2022 ? "Token-2022" : "Token Program");
     console.log("  Quote token program:", isQuoteToken2022 ? "Token-2022" : "Token Program");
@@ -229,20 +237,22 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
     console.log("✅ Skipping token account creation - CPI will handle it");
   });
 
-  it("Step 3: Initialize honorary policy with quote-only position", async function() {
+  it("Step 3: Initialize honorary policy with quote-only position", async function () {
     this.timeout(120000);
 
     // Check if tokens are Token-2022 or regular Token Program
     const baseMintInfo = await connection.getAccountInfo(baseMint);
     const quoteMintInfo = await connection.getAccountInfo(quoteMint);
-    
+
     const isBaseToken2022 = baseMintInfo?.owner.equals(TOKEN_2022_PROGRAM_ID) ?? false;
     const isQuoteToken2022 = quoteMintInfo?.owner.equals(TOKEN_2022_PROGRAM_ID) ?? false;
-    
-    // Use Token-2022 if any token is Token-2022
-    const tokenProgram = (isBaseToken2022 || isQuoteToken2022) ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
-    
-    console.log("Using token program:", tokenProgram.toString());
+
+  // CP-AMM always mints position NFTs using Token-2022
+  const positionTokenProgram = TOKEN_2022_PROGRAM_ID;
+  const quoteTokenProgram = isQuoteToken2022 ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
+
+  console.log("Using position token program:", positionTokenProgram.toString());
+  console.log("Using quote token program:", quoteTokenProgram.toString());
 
     // Get pool state to determine token order
     const poolState = await cpAmmProgram.account.pool.fetch(pool);
@@ -256,6 +266,7 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
     const [authorityPda] = deriveHonoraryAuthority(pool);
     const [treasuryPda] = deriveTreasuryPda(pool, quoteMint);
     const [poolAuthority] = derivePoolAuthority();
+  const cpAmmEventAuthority = deriveEventAuthority();
 
     // Create new position NFT for honorary position
     const honoraryPositionNftMint = Keypair.generate();
@@ -269,6 +280,12 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
     const tickUpperIndex = isQuoteTokenB ? 200 : -50;
 
     console.log("Tick range:", tickLowerIndex, "to", tickUpperIndex);
+
+    const accountInfo = await connection.getAccountInfo(honoraryPositionNftAccount);
+    console.log(
+      "Position NFT account exists?",
+      accountInfo ? `yes, owner ${accountInfo.owner.toString()}` : "no",
+    );
 
     try {
       const tx = await honoraryProgram.methods
@@ -292,8 +309,10 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
           positionTokenAccount: honoraryPositionNftAccount,
           quoteMint,
           quoteTreasury: treasuryPda,
+          cpAmmEventAuthority,
           cpAmmProgram: CP_AMM_PROGRAM_ID,
-          tokenProgram,
+          tokenProgram: positionTokenProgram,
+          quoteTokenProgram,
           associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
         })
@@ -339,12 +358,18 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
     }
   });
 
-  it("Step 4: Verify policy rejects invalid tick configuration", async function() {
+  it("Step 4: Verify policy rejects invalid tick configuration", async function () {
     this.timeout(60000);
 
     // Get pool state to determine token order
     const poolState = await cpAmmProgram.account.pool.fetch(pool);
     const isQuoteTokenB = quoteMint.equals(poolState.tokenBMint);
+
+    // Detect token program for quote mint (Token or Token-2022)
+  const quoteMintInfo = await connection.getAccountInfo(quoteMint);
+  const isQuoteToken2022 = quoteMintInfo?.owner.equals(TOKEN_2022_PROGRAM_ID) ?? false;
+  const positionTokenProgram = TOKEN_2022_PROGRAM_ID;
+  const quoteTokenProgram = isQuoteToken2022 ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
 
     // Create INVALID tick configuration (would allow base fees)
     // If quote is token B: bad range would be BELOW current price
@@ -357,6 +382,7 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
     const [authorityPda] = deriveHonoraryAuthority(pool);
     const [treasuryPda] = deriveTreasuryPda(pool, quoteMint);
     const [poolAuthority] = derivePoolAuthority();
+  const cpAmmEventAuthority = deriveEventAuthority();
 
     const badPositionNftMint = Keypair.generate();
     const [badPosition] = derivePositionAddress(badPositionNftMint.publicKey);
@@ -386,8 +412,10 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
           positionTokenAccount: badPositionNftAccount,
           quoteMint,
           quoteTreasury: treasuryPda,
+          cpAmmEventAuthority,
           cpAmmProgram: CP_AMM_PROGRAM_ID,
-          tokenProgram: TOKEN_PROGRAM_ID,
+          tokenProgram: positionTokenProgram,
+          quoteTokenProgram,
           associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
         })
@@ -398,11 +426,16 @@ describe("Honorary LP - Initialize Policy (Devnet)", () => {
       expect.fail("Should have rejected invalid tick configuration");
     } catch (error) {
       console.log("✅ Invalid tick configuration correctly rejected");
-      console.log("   Error:", error.message);
-      
-      // Verify it's the right error
-      if (error.message.includes("MustBeQuoteSideOnly")) {
-        console.log("✅ Correct error: MustBeQuoteSideOnly");
+
+      if (error instanceof Error) {
+        console.log("   Error:", error.message);
+
+        // Verify it's the right error
+        if (error.message.includes("MustBeQuoteSideOnly")) {
+          console.log("✅ Correct error: MustBeQuoteSideOnly");
+        }
+      } else {
+        console.log("   Unknown error type", error);
       }
     }
   });

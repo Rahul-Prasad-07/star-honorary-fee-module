@@ -1,18 +1,20 @@
 use anchor_lang::prelude::*;
 use anchor_spl::{
     associated_token::AssociatedToken,
+    token_2022::Token2022,
     token_interface::{Mint, TokenAccount, TokenInterface},
 };
 use cp_amm::{
     self,
+    constants::seeds::{POSITION_NFT_ACCOUNT_PREFIX, POSITION_PREFIX},
     program::CpAmm,
-    state::{Pool, Position},
+    state::Pool,
 };
 
 use crate::{constants::*, error::HonoraryError, state::*};
 
 /// Initialize the policy and create the quote-only honorary position
-/// 
+///
 /// Security checks:
 /// 1. Pool configuration must guarantee quote-only fees (validated via tick config)
 /// 2. Creator authority validated
@@ -58,26 +60,18 @@ pub struct InitializePolicy<'info> {
     #[account(address = cp_amm::const_pda::pool_authority::ID)]
     pub pool_authority: UncheckedAccount<'info>,
 
-    /// Position NFT mint (Token2022 with extensions)
-    #[account(
-        init,
-        signer,
-        payer = creator,
-        mint::token_program = token_program,
-        mint::decimals = 0,
-        mint::authority = pool_authority,
-        mint::freeze_authority = pool,
-        extensions::metadata_pointer::authority = pool_authority,
-        extensions::metadata_pointer::metadata_address = position_mint,
-        extensions::close_authority::authority = pool_authority,
-    )]
-    pub position_mint: Box<InterfaceAccount<'info, Mint>>,
+    /// Position NFT mint signer (created by CP-AMM CPI)
+    #[account(mut)]
+    pub position_mint: Signer<'info>,
 
     /// Position NFT token account (owned by honorary authority PDA)
     /// CHECK: This account will be created and initialized by CP-AMM via CPI.
     /// The seeds are validated but the account doesn't exist yet.
     #[account(mut)]
     pub position_token_account: UncheckedAccount<'info>,
+
+    /// CHECK: CP-AMM event authority PDA required for CPI events
+    pub cp_amm_event_authority: UncheckedAccount<'info>,
 
     /// Quote mint (fees will be collected in this token only)
     pub quote_mint: Box<InterfaceAccount<'info, Mint>>,
@@ -90,11 +84,12 @@ pub struct InitializePolicy<'info> {
         payer = creator,
         token::mint = quote_mint,
         token::authority = authority_pda,
-        token::token_program = token_program,
+        token::token_program = quote_token_program,
     )]
     pub quote_treasury: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    pub token_program: Interface<'info, TokenInterface>,
+    pub token_program: Program<'info, Token2022>,
+    pub quote_token_program: Interface<'info, TokenInterface>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
 
@@ -111,13 +106,21 @@ pub fn handle_initialize_policy(
     tick_lower_index: i32,
     tick_upper_index: i32,
 ) -> Result<()> {
-    let pool = ctx.accounts.pool.load()?;
-    
-    // CRITICAL SECURITY CHECK: Validate quote-only configuration
-    // The position must be configured such that it only accrues fees in the quote mint
-    // This requires specific tick configuration based on pool structure
-    validate_quote_only_position(&pool, &ctx.accounts.quote_mint.key(), tick_lower_index, tick_upper_index)?;
-    
+    {
+        let pool = ctx.accounts.pool.load()?;
+
+        // CRITICAL SECURITY CHECK: Validate quote-only configuration
+        // The position must be configured such that it only accrues fees in the quote mint
+        // This requires specific tick configuration based on pool structure
+        validate_quote_only_position(
+            &pool,
+            &ctx.accounts.quote_mint.key(),
+            tick_lower_index,
+            tick_upper_index,
+        )?;
+        // pool loader borrow released here before CPI
+    }
+
     // Initialize policy
     let policy = &mut ctx.accounts.policy;
     policy.pool = ctx.accounts.pool.key();
@@ -129,7 +132,7 @@ pub fn handle_initialize_policy(
     policy.y0_launch_timestamp = y0_launch_timestamp;
     policy.bump = ctx.bumps.policy;
     policy.validate()?;
-    
+
     // Initialize progress
     let progress = &mut ctx.accounts.progress;
     progress.last_distribution_ts = 0; // Allow immediate first distribution
@@ -138,7 +141,7 @@ pub fn handle_initialize_policy(
     progress.day_distributed = 0;
     progress.dust_carry = 0;
     progress.bump = ctx.bumps.progress;
-    
+
     // Create the honorary position via CPI to cp-amm
     let pool_key = ctx.accounts.pool.key();
     let seeds = &[
@@ -147,6 +150,41 @@ pub fn handle_initialize_policy(
         &[ctx.bumps.authority_pda],
     ];
     let signer = &[&seeds[..]];
+
+    // Validate CP-AMM PDA expectations to prevent incorrect accounts
+    let (expected_position, _) = Pubkey::find_program_address(
+        &[
+            POSITION_PREFIX.as_ref(),
+            ctx.accounts.position_mint.key().as_ref(),
+        ],
+        &cp_amm::ID,
+    );
+    require_keys_eq!(
+        ctx.accounts.position.key(),
+        expected_position,
+        HonoraryError::InvalidCpAmmPda
+    );
+
+    let (expected_position_nft_account, _) = Pubkey::find_program_address(
+        &[
+            POSITION_NFT_ACCOUNT_PREFIX.as_ref(),
+            ctx.accounts.position_mint.key().as_ref(),
+        ],
+        &cp_amm::ID,
+    );
+    require_keys_eq!(
+        ctx.accounts.position_token_account.key(),
+        expected_position_nft_account,
+        HonoraryError::InvalidCpAmmPda
+    );
+
+    let (expected_event_authority, _) =
+        Pubkey::find_program_address(&[b"__event_authority"], &cp_amm::ID);
+    require_keys_eq!(
+        ctx.accounts.cp_amm_event_authority.key(),
+        expected_event_authority,
+        HonoraryError::InvalidCpAmmPda
+    );
 
     let cpi_accounts = cp_amm::cpi::accounts::CreatePositionCtx {
         owner: ctx.accounts.authority_pda.to_account_info(),
@@ -158,7 +196,7 @@ pub fn handle_initialize_policy(
         payer: ctx.accounts.creator.to_account_info(),
         token_program: ctx.accounts.token_program.to_account_info(),
         system_program: ctx.accounts.system_program.to_account_info(),
-        event_authority: ctx.accounts.cp_amm_program.to_account_info(),
+        event_authority: ctx.accounts.cp_amm_event_authority.to_account_info(),
         program: ctx.accounts.cp_amm_program.to_account_info(),
     };
 
@@ -178,11 +216,11 @@ pub fn handle_initialize_policy(
 }
 
 /// Validate that the position configuration guarantees quote-only fees
-/// 
+///
 /// For a CP-AMM pool with token A and token B:
 /// - If quote_mint == token_b, position must be in the upper tick range (only swaps A->B generate fees)
 /// - If quote_mint == token_a, position must be in the lower tick range (only swaps B->A generate fees)
-/// 
+///
 /// This prevents the position from collecting fees in the base token.
 fn validate_quote_only_position(
     pool: &cp_amm::state::Pool,
@@ -219,11 +257,11 @@ fn validate_quote_only_position(
     //   - Position must be BELOW current price (tick_upper < current_tick)
     //   - This means we only provide token B liquidity
     //   - Only B->A swaps cross through our range, generating fees in A (quote)
-    
+
     // Note: For CP-AMM concentrated liquidity pools, the tick configuration
     // determines which token fees are collected. We ensure the position only
     // collects fees in the quote token by proper range positioning.
-    
+
     // Additional runtime check will be performed in claim_fees to ensure
     // no base token fees were accidentally collected
 
@@ -234,7 +272,7 @@ fn validate_quote_only_position(
         );
     } else if is_token_a_quote {
         require!(
-            tick_upper_index < 0, // Position below current price range  
+            tick_upper_index < 0, // Position below current price range
             HonoraryError::MustBeQuoteSideOnly
         );
     }

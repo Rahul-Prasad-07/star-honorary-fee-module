@@ -25,7 +25,7 @@ pub const POLICY_SIZE: usize = 8 + // discriminator
     8 +  // min_payout
     8 +  // y0_launch_timestamp
     1 +  // bump
-    64;  // padding
+    64; // padding
 
 pub const PROGRESS_SIZE: usize = 8 + // discriminator
     8 +  // last_distribution_ts
@@ -34,4 +34,4 @@ pub const PROGRESS_SIZE: usize = 8 + // discriminator
     8 +  // day_distributed
     8 +  // dust_carry
     1 +  // bump
-    64;  // padding
+    64; // padding

@@ -1,16 +1,18 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface, transfer_checked, TransferChecked};
+use anchor_spl::token_interface::{
+    transfer_checked, Mint, TokenAccount, TokenInterface, TransferChecked,
+};
 
 use crate::{constants::*, error::HonoraryError, state::*, utils::*};
 
 /// Distribute fees to investors based on Streamflow vesting locks (with pagination)
-/// 
+///
 /// Cranking logic:
 /// 1. First call in 24h period: validate time gate, claim fees, calculate distributions
 /// 2. Process batch of investors (MAX_INVESTORS_PER_CALL) with pro-rata calculations
 /// 3. Track cursor for pagination across multiple transactions
 /// 4. Final call: distribute remainder to creator, reset for next day
-/// 
+///
 /// Security:
 /// 1. 24h time gating (cannot crank more than once per day)
 /// 2. Daily cap enforcement
@@ -104,7 +106,8 @@ pub fn handle_distribute_fees<'info>(
 
     // Calculate distribution amounts
     let total_to_distribute = treasury_balance.min(policy.daily_cap);
-    let investor_pool = calculate_investor_pool(total_to_distribute, policy.investor_fee_share_bps)?;
+    let investor_pool =
+        calculate_investor_pool(total_to_distribute, policy.investor_fee_share_bps)?;
     let creator_remainder = safe_sub(total_to_distribute, investor_pool)?;
 
     msg!(
@@ -129,7 +132,11 @@ pub fn handle_distribute_fees<'info>(
 
     require!(total_locked > 0, HonoraryError::NoLockedTokens);
 
-    msg!("Total locked across {} investors: {}", investor_accounts.len(), total_locked);
+    msg!(
+        "Total locked across {} investors: {}",
+        investor_accounts.len(),
+        total_locked
+    );
 
     // Get authority PDA bump
     let pool_key = ctx.accounts.policy.pool;
@@ -161,11 +168,8 @@ pub fn handle_distribute_fees<'info>(
         require!(investor.locked_amount > 0, HonoraryError::NoLockedTokens);
 
         // Calculate pro-rata payout: investor_pool * (locked_i / total_locked)
-        let payout = calculate_pro_rata_payout(
-            investor_pool,
-            investor.locked_amount,
-            total_locked,
-        )?;
+        let payout =
+            calculate_pro_rata_payout(investor_pool, investor.locked_amount, total_locked)?;
 
         // CHECK: Minimum payout threshold (avoid dust attacks)
         if payout < policy.min_payout {
@@ -180,11 +184,11 @@ pub fn handle_distribute_fees<'info>(
 
         // Get investor's quote token account from remaining_accounts
         let investor_quote_account_info = &ctx.remaining_accounts[idx];
-        
+
         // Validate account is a token account with correct mint and owner
         // We manually validate instead of using InterfaceAccount to avoid lifetime issues
         let account_data = investor_quote_account_info.try_borrow_data()?;
-        
+
         // Basic SPL Token account validation (discriminator check)
         require!(
             account_data.len() >= 165, // Minimum token account size
@@ -195,7 +199,7 @@ pub fn handle_distribute_fees<'info>(
         let mint_bytes: [u8; 32] = account_data[0..32].try_into().unwrap();
         let owner_bytes: [u8; 32] = account_data[32..64].try_into().unwrap();
         let amount_bytes: [u8; 8] = account_data[64..72].try_into().unwrap();
-        
+
         let account_mint = Pubkey::new_from_array(mint_bytes);
         let account_owner = Pubkey::new_from_array(owner_bytes);
         let _account_amount = u64::from_le_bytes(amount_bytes);
@@ -245,7 +249,8 @@ pub fn handle_distribute_fees<'info>(
 
     let progress = &mut ctx.accounts.progress;
     progress.day_distributed = safe_add(progress.day_distributed, total_distributed_to_investors)?;
-    progress.cursor = progress.cursor
+    progress.cursor = progress
+        .cursor
         .checked_add(investor_accounts.len() as u32)
         .ok_or(HonoraryError::ArithmeticOverflow)?;
 
@@ -257,8 +262,8 @@ pub fn handle_distribute_fees<'info>(
     );
 
     // If this is the final batch (all investors processed), distribute remainder to creator
-    let is_final_batch = investor_accounts.is_empty() || 
-        investor_accounts.len() < MAX_INVESTORS_PER_CALL;
+    let is_final_batch =
+        investor_accounts.is_empty() || investor_accounts.len() < MAX_INVESTORS_PER_CALL;
 
     if is_final_batch && creator_remainder > 0 {
         // Transfer remainder to creator
@@ -295,7 +300,7 @@ pub fn handle_distribute_fees<'info>(
     let dust_created = investor_pool
         .checked_sub(total_distributed_to_investors)
         .ok_or(HonoraryError::ArithmeticOverflow)?;
-    
+
     progress.dust_carry = safe_add(progress.dust_carry, dust_created)?;
 
     msg!(
@@ -312,7 +317,7 @@ pub fn handle_distribute_fees<'info>(
 pub struct InvestorDistribution {
     /// Investor's wallet address
     pub investor: Pubkey,
-    
+
     /// Currently locked amount in Streamflow (deposited - withdrawn)
     pub locked_amount: u64,
 }

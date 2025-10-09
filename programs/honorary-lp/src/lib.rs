@@ -11,14 +11,14 @@ pub mod utils;
 use instructions::*;
 
 /// Honorary LP Position Program - Quote-Only Fee Distribution System
-/// 
+///
 /// Features:
 /// 1. Quote-only fee collection (base fees rejected)
 /// 2. 24h distribution crank with pagination
 /// 3. Pro-rata payouts based on Streamflow vesting locks
 /// 4. Creator remainder distribution
 /// 5. Daily caps and minimum payout thresholds
-/// 
+///
 /// Security:
 /// - PDA-controlled position ownership
 /// - Time-gated distributions (24h minimum)
@@ -30,7 +30,7 @@ pub mod honorary_lp {
     use super::*;
 
     /// Initialize policy and create quote-only honorary position
-    /// 
+    ///
     /// Args:
     /// - investor_fee_share_bps: Investor share in basis points (e.g., 9000 = 90%)
     /// - daily_cap: Maximum distribution amount per day (in quote token lamports)
@@ -59,7 +59,7 @@ pub mod honorary_lp {
     }
 
     /// Claim accumulated fees from position to treasury
-    /// 
+    ///
     /// Permissionless: Anyone can call to claim fees
     /// Security: Fails if any base token fees detected
     pub fn claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
@@ -67,12 +67,12 @@ pub mod honorary_lp {
     }
 
     /// Distribute fees to investors (with pagination support)
-    /// 
+    ///
     /// Cranking mechanism:
     /// 1. First call: validates 24h gate, starts new distribution cycle
     /// 2. Subsequent calls: process batches of investors (up to MAX_INVESTORS_PER_CALL)
     /// 3. Final call: distributes remainder to creator
-    /// 
+    ///
     /// Args:
     /// - investor_accounts: Batch of investors with locked amounts from Streamflow
     pub fn distribute_fees<'info>(

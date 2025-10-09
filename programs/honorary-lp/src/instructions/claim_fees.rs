@@ -1,5 +1,7 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface, transfer_checked, TransferChecked};
+use anchor_spl::token_interface::{
+    transfer_checked, Mint, TokenAccount, TokenInterface, TransferChecked,
+};
 use cp_amm::{
     self,
     program::CpAmm,
@@ -9,7 +11,7 @@ use cp_amm::{
 use crate::{constants::*, error::HonoraryError, state::*};
 
 /// Claim accumulated fees from the honorary position into treasury
-/// 
+///
 /// Security checks:
 /// 1. Only callable by anyone (permissionless, but treasury is program-controlled)
 /// 2. Validates NO base token fees (fails if base amount > 0)
@@ -115,18 +117,29 @@ pub struct ClaimFees<'info> {
 
     #[account(address = cp_amm::ID)]
     pub cp_amm_program: Program<'info, CpAmm>,
+
+    /// CHECK: CP-AMM event authority PDA required for CPI events
+    pub cp_amm_event_authority: UncheckedAccount<'info>,
 }
 
 pub fn handle_claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
     let pool_key = ctx.accounts.pool.key();
     let authority_bump = ctx.bumps.authority_pda;
-    
+
     let seeds = &[
         HONORARY_AUTHORITY_SEED,
         pool_key.as_ref(),
         &[authority_bump],
     ];
     let signer = &[&seeds[..]];
+
+    let (expected_event_authority, _) =
+        Pubkey::find_program_address(&[b"__event_authority"], &cp_amm::ID);
+    require_keys_eq!(
+        ctx.accounts.cp_amm_event_authority.key(),
+        expected_event_authority,
+        HonoraryError::InvalidCpAmmPda
+    );
 
     // CPI to cp-amm to claim position fees
     let cpi_accounts = cp_amm::cpi::accounts::ClaimPositionFeeCtx {
@@ -143,7 +156,7 @@ pub fn handle_claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
         owner: ctx.accounts.authority_pda.to_account_info(),
         token_a_program: ctx.accounts.token_a_program.to_account_info(),
         token_b_program: ctx.accounts.token_b_program.to_account_info(),
-        event_authority: ctx.accounts.pool_authority.to_account_info(),
+        event_authority: ctx.accounts.cp_amm_event_authority.to_account_info(),
         program: ctx.accounts.cp_amm_program.to_account_info(),
     };
 
@@ -172,12 +185,13 @@ pub fn handle_claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
     }
 
     // FAIL if any base token fees were collected
-    require!(
-        base_amount == 0,
-        HonoraryError::BaseFeesNotAllowed
-    );
+    require!(base_amount == 0, HonoraryError::BaseFeesNotAllowed);
 
-    msg!("Quote fees claimed: {} (base fees: {} - must be 0)", quote_amount, base_amount);
+    msg!(
+        "Quote fees claimed: {} (base fees: {} - must be 0)",
+        quote_amount,
+        base_amount
+    );
 
     // Transfer quote fees to treasury
     if quote_amount > 0 {
@@ -209,7 +223,10 @@ pub fn handle_claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
         )?;
 
         // Update progress tracking
-        ctx.accounts.progress.day_claimed = ctx.accounts.progress.day_claimed
+        ctx.accounts.progress.day_claimed = ctx
+            .accounts
+            .progress
+            .day_claimed
             .checked_add(quote_amount)
             .ok_or(HonoraryError::ArithmeticOverflow)?;
     }
