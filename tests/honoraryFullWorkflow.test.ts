@@ -15,6 +15,9 @@ import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
+  createMint,
+  mintTo,
+  createMintToInstruction,
 } from "@solana/spl-token";
 import * as fs from "fs";
 import * as path from "path";
@@ -377,6 +380,25 @@ describe("Honorary LP - Full Workflow (Devnet)", () => {
         )
       );
       await sendAndConfirmTransaction(connection, createTempBTx, [deployer]);
+    }
+
+    // Simulate fees by minting USDC to tempBAccount (for testing claim)
+    console.log("🔧 Simulating fees for testing...");
+    try {
+      const simulateFeesTx = new Transaction().add(
+        createMintToInstruction(
+          quoteMint,
+          tempBAccount,
+          deployer.publicKey, // Deployer as mint authority (works on devnet test tokens)
+          10000, // 10,000 lamports (~0.01 USDC)
+          [],
+          TOKEN_PROGRAM_ID
+        )
+      );
+      await sendAndConfirmTransaction(connection, simulateFeesTx, [deployer]);
+      console.log("✅ Simulated 10,000 lamports of fees in temp account");
+    } catch (error) {
+      console.log("⚠️ Fee simulation failed (mint authority issue), proceeding without simulated fees:", error.message);
     }
 
     // Ensure we know the honorary position mint/account
