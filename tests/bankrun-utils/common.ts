@@ -6,7 +6,7 @@ import {
   Transaction,
 } from "@solana/web3.js";
 import { BanksClient, ProgramTestContext, startAnchor } from "solana-bankrun";
-import { CP_AMM_PROGRAM_ID } from "./constants";
+import { CP_AMM_PROGRAM_ID, HONORARY_LP_PROGRAM_ID } from "./constants";
 import BN from "bn.js";
 
 export async function startTest(root: Keypair) {
@@ -17,6 +17,10 @@ export async function startTest(root: Keypair) {
       {
         name: "cp_amm",
         programId: new PublicKey(CP_AMM_PROGRAM_ID),
+      },
+      {
+        name: "honorary_lp",
+        programId: new PublicKey(HONORARY_LP_PROGRAM_ID),
       },
     ],
     [
@@ -51,14 +55,14 @@ export async function transferSol(
   transaction.add(systemTransferIx);
   transaction.sign(from);
 
-  await banksClient.processTransaction(transaction);
+  await banksClient.processTransaction(transaction as any);
 }
 
 export async function processTransactionMaybeThrow(
   banksClient: BanksClient,
   transaction: Transaction
 ) {
-  const transactionMeta = await banksClient.tryProcessTransaction(transaction);
+  const transactionMeta = await banksClient.tryProcessTransaction(transaction as any);
   if (transactionMeta.result && transactionMeta.result.length > 0) {
     throw Error(transactionMeta.result);
   }

@@ -5,6 +5,10 @@ export const CP_AMM_PROGRAM_ID = new PublicKey(
   "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG"
 );
 
+export const HONORARY_LP_PROGRAM_ID = new PublicKey(
+  "9z9a3gkZZk4qZyfLEiN9D9w5m7bSsV6Qdduauj9Ntyt7"
+);
+
 export const TREASURY = new PublicKey(
   "4EWqcx3aNZmMetCnxwLYwyNjan6XLGp3Ca2W316vrSjv"
 );
