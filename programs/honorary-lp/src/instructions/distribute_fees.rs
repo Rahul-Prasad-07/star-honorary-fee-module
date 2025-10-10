@@ -89,8 +89,12 @@ pub fn handle_distribute_fees<'info>(
             HonoraryError::DistributionTooSoon
         );
 
+        // Preserve the amount claimed prior to resetting day stats so we can report it later
+        let claimed_today = ctx.accounts.progress.day_claimed;
+
         // Reset for new distribution cycle
         ctx.accounts.progress.reset_for_new_day(current_ts);
+        ctx.accounts.progress.day_claimed = claimed_today;
 
         msg!("Starting new distribution cycle. Timestamp: {}", current_ts);
     }

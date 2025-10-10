@@ -331,6 +331,12 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
       tokenBMint,
       creator.publicKey
     );
+    const creatorQuoteAccountInfoBefore = AccountLayout.decode(
+      (await banksClient.getAccount(creatorQuoteAccount)).data
+    );
+    const creatorQuoteBalanceBefore = Number(
+      creatorQuoteAccountInfoBefore.amount
+    );
     const investorAQuoteAccount = await getOrCreateAssociatedTokenAccount(
       banksClient,
       payer,
@@ -418,12 +424,14 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
 
     console.log("Investor A actual:", Number(investorAInfo.amount));
     console.log("Investor B actual:", Number(investorBInfo.amount));
+    const creatorDelta = Number(creatorInfo.amount) - creatorQuoteBalanceBefore;
     console.log("Creator actual:", Number(creatorInfo.amount));
+    console.log("Creator delta:", creatorDelta);
     console.log("Treasury actual after distribution:", Number(treasuryAfterInfo.amount));
 
     expect(Number(investorAInfo.amount)).to.equal(investorAExpected);
     expect(Number(investorBInfo.amount)).to.equal(investorBExpected);
-    expect(Number(creatorInfo.amount)).to.equal(creatorExpected);
+    expect(creatorDelta).to.equal(creatorExpected);
     expect(Number(treasuryAfterInfo.amount)).to.equal(0); // Temporarily expect 0 based on logs
 
     const finalProgressInfo = await banksClient.getAccount(progressPda);
