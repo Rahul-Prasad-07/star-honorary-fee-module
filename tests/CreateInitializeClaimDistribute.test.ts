@@ -361,8 +361,20 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
       },
     ];
 
-    const distributeTx = await honoraryProgram.methods
-      .distributeFees(investorAccounts)
+    const totalInvestors = investorAccounts.length;
+    const investorTotalLocked =
+      INVESTOR_A_LOCKED.toNumber() + INVESTOR_B_LOCKED.toNumber();
+    const investorTotalLockedBn = new BN(investorTotalLocked);
+
+    const distributePageOneTx = await honoraryProgram.methods
+      .distributeFees(
+        {
+          pageStart: 0,
+          totalInvestors,
+          totalLocked: investorTotalLockedBn,
+        },
+        [investorAccounts[0]]
+      )
       .accountsPartial({
         caller: caller.publicKey,
         policy: policyPda,
@@ -380,7 +392,41 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
           pubkey: investorAQuoteAccount,
           isSigner: false,
           isWritable: true,
+        }])
+      .transaction();
+
+    await sendTx(distributePageOneTx, [caller], "distributeFees-page-1");
+
+    const midProgressInfo = await banksClient.getAccount(progressPda);
+    const midProgress = honoraryProgram.coder.accounts.decode(
+      "progress",
+      Buffer.from(midProgressInfo.data)
+    );
+    expect(midProgress.cursor).to.equal(1);
+    expect(midProgress.dayInvestorDistributed.toNumber()).to.equal(540000);
+
+    const distributePageTwoTx = await honoraryProgram.methods
+      .distributeFees(
+        {
+          pageStart: 1,
+          totalInvestors,
+          totalLocked: investorTotalLockedBn,
         },
+        [investorAccounts[1]]
+      )
+      .accountsPartial({
+        caller: caller.publicKey,
+        policy: policyPda,
+        progress: progressPda,
+        authorityPda,
+        creator: creator.publicKey,
+        creatorQuoteAccount,
+        quoteMint: tokenBMint,
+        quoteTreasury: treasuryPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .remainingAccounts([
         {
           pubkey: investorBQuoteAccount,
           isSigner: false,
@@ -389,11 +435,8 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
       ])
       .transaction();
 
-    await sendTx(distributeTx, [caller], "distributeFees");
+    await sendTx(distributePageTwoTx, [caller], "distributeFees-page-2");
 
-    const investorTotalLocked = INVESTOR_A_LOCKED.add(
-      INVESTOR_B_LOCKED
-    ).toNumber();
     const investorPool = Math.floor(
       (CLAIM_AMOUNT * INVESTOR_SHARE_BPS) / 10_000
     );
@@ -440,9 +483,58 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
       Buffer.from(finalProgressInfo.data)
     );
 
-    expect(finalProgress.cursor).to.equal(investorAccounts.length);
+    expect(finalProgress.cursor).to.equal(0);
     expect(finalProgress.dayClaimed.toNumber()).to.equal(CLAIM_AMOUNT);
     expect(finalProgress.dayDistributed.toNumber()).to.equal(CLAIM_AMOUNT);
     expect(finalProgress.lastDistributionTs.toNumber()).to.be.greaterThan(0);
+    expect(finalProgress.dayInvestorDistributed.toNumber()).to.equal(
+      investorPool
+    );
+    expect(finalProgress.dayCreatorDistributed.toNumber()).to.equal(creatorExpected);
+
+    const secondDistributeTx = await honoraryProgram.methods
+      .distributeFees(
+        {
+          pageStart: 0,
+          totalInvestors,
+          totalLocked: investorTotalLockedBn,
+        },
+        investorAccounts
+      )
+      .accountsPartial({
+        caller: caller.publicKey,
+        policy: policyPda,
+        progress: progressPda,
+        authorityPda,
+        creator: creator.publicKey,
+        creatorQuoteAccount,
+        quoteMint: tokenBMint,
+        quoteTreasury: treasuryPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .remainingAccounts([
+        {
+          pubkey: investorAQuoteAccount,
+          isSigner: false,
+          isWritable: true,
+        },
+        {
+          pubkey: investorBQuoteAccount,
+          isSigner: false,
+          isWritable: true,
+        },
+      ])
+      .transaction();
+
+    let threw = false;
+    try {
+      await sendTx(secondDistributeTx, [caller], "distributeFees-tooSoon");
+    } catch (err: any) {
+      threw = true;
+      expect(err.message).to.include("0x1771"); // DistributionTooSoon
+    }
+
+    expect(threw).to.equal(true);
   });
 });

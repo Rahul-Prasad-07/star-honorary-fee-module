@@ -77,8 +77,9 @@ pub mod honorary_lp {
     /// - investor_accounts: Batch of investors with locked amounts from Streamflow
     pub fn distribute_fees<'info>(
         ctx: Context<'_, '_, '_, 'info, DistributeFees<'info>>,
+        params: DistributeFeesParams,
         investor_accounts: Vec<InvestorDistribution>,
     ) -> Result<()> {
-        instructions::handle_distribute_fees(ctx, investor_accounts)
+        instructions::handle_distribute_fees(ctx, params, investor_accounts)
     }
 }

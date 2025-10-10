@@ -75,71 +75,131 @@ pub struct DistributeFees<'info> {
 
 pub fn handle_distribute_fees<'info>(
     ctx: Context<'_, '_, '_, 'info, DistributeFees<'info>>,
+    params: DistributeFeesParams,
     investor_accounts: Vec<InvestorDistribution>,
 ) -> Result<()> {
     let clock = Clock::get()?;
     let current_ts = clock.unix_timestamp;
     let policy = &ctx.accounts.policy;
+    let progress = &mut ctx.accounts.progress;
 
-    // CHECK: 24h time gating
-    if ctx.accounts.progress.cursor == 0 {
-        // First call of the day - validate 24h has passed
-        require!(
-            ctx.accounts.progress.can_distribute(current_ts),
-            HonoraryError::DistributionTooSoon
-        );
-
-        // Preserve the amount claimed prior to resetting day stats so we can report it later
-        let claimed_today = ctx.accounts.progress.day_claimed;
-
-        // Reset for new distribution cycle
-        ctx.accounts.progress.reset_for_new_day(current_ts);
-        ctx.accounts.progress.day_claimed = claimed_today;
-
-        msg!("Starting new distribution cycle. Timestamp: {}", current_ts);
-    }
-
-    // Reload treasury balance
-    ctx.accounts.quote_treasury.reload()?;
-    let treasury_balance = ctx.accounts.quote_treasury.amount;
-
-    require!(
-        treasury_balance > 0,
-        HonoraryError::InsufficientTreasuryBalance
-    );
-
-    // Calculate distribution amounts
-    let total_to_distribute = treasury_balance.min(policy.daily_cap);
-    let investor_pool =
-        calculate_investor_pool(total_to_distribute, policy.investor_fee_share_bps)?;
-    let creator_remainder = safe_sub(total_to_distribute, investor_pool)?;
-
-    msg!(
-        "Distribution: Total: {}, Investor pool: {}, Creator: {}",
-        total_to_distribute,
-        investor_pool,
-        creator_remainder
-    );
-
-    // CHECK: Batch size
     require!(
         investor_accounts.len() <= MAX_INVESTORS_PER_CALL,
         HonoraryError::InvalidPaginationState
     );
 
-    // Calculate total locked amount across all investors
-    let total_locked: u64 = investor_accounts
-        .iter()
-        .map(|inv| inv.locked_amount)
-        .try_fold(0u64, |acc, amt| acc.checked_add(amt))
+    let is_first_page = progress.cursor == 0;
+
+    if is_first_page {
+        require!(
+            progress.can_distribute(current_ts),
+            HonoraryError::DistributionTooSoon
+        );
+        require!(params.page_start == 0, HonoraryError::InvalidPaginationState);
+
+        if params.total_investors == 0 {
+            require!(investor_accounts.is_empty(), HonoraryError::InvalidPaginationState);
+            require!(params.total_locked == 0, HonoraryError::InvalidPaginationState);
+        } else {
+            require!(
+                params.total_investors >= investor_accounts.len() as u32,
+                HonoraryError::InvalidPaginationState
+            );
+            require!(params.total_locked > 0, HonoraryError::NoLockedTokens);
+        }
+
+        let carried_dust = progress.dust_carry;
+        let claimed_today = progress.day_claimed;
+
+        progress.reset_for_new_day(current_ts);
+        progress.day_claimed = claimed_today;
+        progress.day_total_investors = params.total_investors;
+        progress.day_total_locked = params.total_locked;
+        progress.dust_carry = 0;
+        progress.day_creator_distributed = 0;
+
+        let total_available = progress
+            .day_claimed
+            .checked_add(carried_dust)
+            .ok_or(HonoraryError::ArithmeticOverflow)?;
+
+        let total_to_distribute = total_available.min(policy.daily_cap);
+        let unused_amount = total_available
+            .checked_sub(total_to_distribute)
+            .ok_or(HonoraryError::ArithmeticOverflow)?;
+        progress.dust_carry = unused_amount;
+
+        progress.day_investor_pool_target = calculate_investor_pool(
+            total_to_distribute,
+            policy.investor_fee_share_bps,
+        )?;
+        progress.day_investor_distributed = 0;
+        progress.day_creator_remainder_target = safe_sub(
+            total_to_distribute,
+            progress.day_investor_pool_target,
+        )?;
+        progress.day_locked_processed = 0;
+        progress.day_distributed = 0;
+
+        msg!("Starting new distribution cycle. Timestamp: {}", current_ts);
+        msg!(
+            "Distribution targets -> total: {}, investor_pool: {}, creator_remainder: {}, carry_in: {}, carry_out: {}",
+            total_to_distribute,
+            progress.day_investor_pool_target,
+            progress.day_creator_remainder_target,
+            carried_dust,
+            progress.dust_carry
+        );
+    } else {
+        require!(
+            params.page_start == progress.cursor,
+            HonoraryError::CursorOutOfBounds
+        );
+        require!(
+            params.total_investors == progress.day_total_investors,
+            HonoraryError::InvalidPaginationState
+        );
+        require!(
+            params.total_locked == progress.day_total_locked,
+            HonoraryError::InvalidPaginationState
+        );
+    }
+
+    if progress.day_total_investors == 0 {
+        require!(investor_accounts.is_empty(), HonoraryError::InvalidPaginationState);
+    }
+
+    let page_end = params
+        .page_start
+        .checked_add(investor_accounts.len() as u32)
         .ok_or(HonoraryError::ArithmeticOverflow)?;
 
-    require!(total_locked > 0, HonoraryError::NoLockedTokens);
+    if progress.day_total_investors > 0 {
+        require!(
+            page_end <= progress.day_total_investors,
+            HonoraryError::CursorOutOfBounds
+        );
+    }
 
-    msg!(
-        "Total locked across {} investors: {}",
-        investor_accounts.len(),
-        total_locked
+    ctx.accounts.quote_treasury.reload()?;
+    let treasury_balance = ctx.accounts.quote_treasury.amount;
+
+    let investor_remaining = progress
+        .day_investor_pool_target
+        .checked_sub(progress.day_investor_distributed)
+        .ok_or(HonoraryError::ArithmeticOverflow)?;
+    let creator_remaining = progress
+        .day_creator_remainder_target
+        .checked_sub(progress.day_creator_distributed)
+        .ok_or(HonoraryError::ArithmeticOverflow)?;
+
+    let expected_balance = investor_remaining
+        .checked_add(creator_remaining)
+        .ok_or(HonoraryError::ArithmeticOverflow)?;
+
+    require!(
+        treasury_balance >= expected_balance,
+        HonoraryError::InsufficientTreasuryBalance
     );
 
     // Get authority PDA bump
@@ -165,15 +225,32 @@ pub fn handle_distribute_fees<'info>(
     let quote_mint_key = ctx.accounts.quote_mint.key();
 
     let mut total_distributed_to_investors: u64 = 0;
+    let mut total_locked_processed: u64 = 0;
 
     // Distribute to each investor pro-rata
     for (idx, investor) in investor_accounts.iter().enumerate() {
-        // Validate locked amount is positive
-        require!(investor.locked_amount > 0, HonoraryError::NoLockedTokens);
+        // Validate locked amount is positive unless total locked is zero (creator-only day)
+        require!(
+            investor.locked_amount > 0 || progress.day_total_locked == 0,
+            HonoraryError::NoLockedTokens
+        );
 
-        // Calculate pro-rata payout: investor_pool * (locked_i / total_locked)
-        let payout =
-            calculate_pro_rata_payout(investor_pool, investor.locked_amount, total_locked)?;
+        total_locked_processed = safe_add(total_locked_processed, investor.locked_amount)?;
+
+        if progress.day_total_locked == 0 || investor.locked_amount == 0 {
+            msg!(
+                "Investor {} has zero locked amount; skipping payout",
+                investor.investor
+            );
+            continue;
+        }
+
+        // Calculate pro-rata payout using daily totals
+        let payout = calculate_pro_rata_payout(
+            progress.day_investor_pool_target,
+            investor.locked_amount,
+            progress.day_total_locked,
+        )?;
 
         // CHECK: Minimum payout threshold (avoid dust attacks)
         if payout < policy.min_payout {
@@ -185,6 +262,16 @@ pub fn handle_distribute_fees<'info>(
             );
             continue;
         }
+
+        // Ensure we never exceed the remaining investor pool budget
+        let investor_remaining = progress
+            .day_investor_pool_target
+            .checked_sub(progress.day_investor_distributed)
+            .ok_or(HonoraryError::ArithmeticOverflow)?;
+        require!(
+            payout <= investor_remaining,
+            HonoraryError::InvalidPaginationState
+        );
 
         // Get investor's quote token account from remaining_accounts
         let investor_quote_account_info = &ctx.remaining_accounts[idx];
@@ -239,6 +326,8 @@ pub fn handle_distribute_fees<'info>(
             quote_mint_decimals,
         )?;
 
+        progress.day_investor_distributed =
+            safe_add(progress.day_investor_distributed, payout)?;
         total_distributed_to_investors = safe_add(total_distributed_to_investors, payout)?;
 
         msg!(
@@ -247,71 +336,89 @@ pub fn handle_distribute_fees<'info>(
             investor.investor,
             investor.locked_amount,
             investor.locked_amount,
-            total_locked
+            progress.day_total_locked
         );
     }
 
-    let progress = &mut ctx.accounts.progress;
     progress.day_distributed = safe_add(progress.day_distributed, total_distributed_to_investors)?;
-    progress.cursor = progress
-        .cursor
-        .checked_add(investor_accounts.len() as u32)
-        .ok_or(HonoraryError::ArithmeticOverflow)?;
+    progress.day_locked_processed = safe_add(progress.day_locked_processed, total_locked_processed)?;
+    progress.cursor = page_end;
 
-    msg!(
-        "Batch processed. Investors paid: {}, Total locked: {}, Cursor: {}",
-        investor_accounts.len(),
-        total_locked,
-        progress.cursor
-    );
+    let is_final_batch = progress.day_total_investors == 0
+        || progress.cursor >= progress.day_total_investors;
 
-    // If this is the final batch (all investors processed), distribute remainder to creator
-    let is_final_batch =
-        investor_accounts.is_empty() || investor_accounts.len() < MAX_INVESTORS_PER_CALL;
+    if is_final_batch {
+        if progress.day_total_investors > 0 {
+            require!(
+                progress.day_locked_processed == progress.day_total_locked,
+                HonoraryError::InvalidPaginationState
+            );
+        }
 
-    if is_final_batch && creator_remainder > 0 {
-        // Transfer remainder to creator
-        let pool_key = policy.pool;
-        let authority_bump = ctx.bumps.authority_pda;
-        let seeds = &[
-            HONORARY_AUTHORITY_SEED,
-            pool_key.as_ref(),
-            &[authority_bump],
-        ];
-        let signer = &[&seeds[..]];
+        let creator_remainder = progress
+            .day_creator_remainder_target
+            .checked_sub(progress.day_creator_distributed)
+            .ok_or(HonoraryError::ArithmeticOverflow)?;
 
-        transfer_checked(
-            CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
-                TransferChecked {
-                    from: ctx.accounts.quote_treasury.to_account_info(),
-                    mint: ctx.accounts.quote_mint.to_account_info(),
-                    to: ctx.accounts.creator_quote_account.to_account_info(),
-                    authority: ctx.accounts.authority_pda.to_account_info(),
-                },
-                signer,
-            ),
-            creator_remainder,
-            ctx.accounts.quote_mint.decimals,
-        )?;
+        if creator_remainder > 0 {
+            let authority_bump = ctx.bumps.authority_pda;
+            let seeds = &[
+                HONORARY_AUTHORITY_SEED,
+                pool_key.as_ref(),
+                &[authority_bump],
+            ];
+            let signer = &[&seeds[..]];
 
-        progress.day_distributed = safe_add(progress.day_distributed, creator_remainder)?;
+            transfer_checked(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.to_account_info(),
+                    TransferChecked {
+                        from: ctx.accounts.quote_treasury.to_account_info(),
+                        mint: ctx.accounts.quote_mint.to_account_info(),
+                        to: ctx.accounts.creator_quote_account.to_account_info(),
+                        authority: ctx.accounts.authority_pda.to_account_info(),
+                    },
+                    signer,
+                ),
+                creator_remainder,
+                ctx.accounts.quote_mint.decimals,
+            )?;
 
-        msg!("Creator remainder distributed: {}", creator_remainder);
+            progress.day_creator_distributed = safe_add(
+                progress.day_creator_distributed,
+                creator_remainder,
+            )?;
+            progress.day_distributed =
+                safe_add(progress.day_distributed, creator_remainder)?;
+
+            msg!("Creator remainder distributed: {}", creator_remainder);
+        }
+
+        let investor_dust = progress
+            .day_investor_pool_target
+            .checked_sub(progress.day_investor_distributed)
+            .ok_or(HonoraryError::ArithmeticOverflow)?;
+
+        progress.dust_carry = safe_add(progress.dust_carry, investor_dust)?;
+
+        progress.cursor = 0;
+        progress.day_total_investors = 0;
+        progress.day_total_locked = 0;
+        progress.day_locked_processed = 0;
+
+        msg!(
+            "Distribution complete. Investor dust carried forward: {}, Total distributed today: {}",
+            investor_dust,
+            progress.day_distributed
+        );
+    } else {
+        msg!(
+            "Batch processed. Investors paid: {}, Cursor advanced to {} (of {})",
+            investor_accounts.len(),
+            progress.cursor,
+            progress.day_total_investors
+        );
     }
-
-    // Update accumulated dust
-    let dust_created = investor_pool
-        .checked_sub(total_distributed_to_investors)
-        .ok_or(HonoraryError::ArithmeticOverflow)?;
-
-    progress.dust_carry = safe_add(progress.dust_carry, dust_created)?;
-
-    msg!(
-        "Distribution complete. Dust accumulated: {}, Total distributed: {}",
-        progress.dust_carry,
-        progress.day_distributed
-    );
 
     Ok(())
 }
@@ -324,4 +431,17 @@ pub struct InvestorDistribution {
 
     /// Currently locked amount in Streamflow (deposited - withdrawn)
     pub locked_amount: u64,
+}
+
+/// Pagination parameters supplied by the crank caller
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
+pub struct DistributeFeesParams {
+    /// Starting index (0-based) for the current batch
+    pub page_start: u32,
+
+    /// Total number of investors expected for the day
+    pub total_investors: u32,
+
+    /// Aggregate locked amount across all investors for the day
+    pub total_locked: u64,
 }

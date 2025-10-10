@@ -137,8 +137,15 @@ pub fn handle_initialize_policy(
     let progress = &mut ctx.accounts.progress;
     progress.last_distribution_ts = 0; // Allow immediate first distribution
     progress.cursor = 0;
+    progress.day_total_investors = 0;
+    progress.day_total_locked = 0;
+    progress.day_locked_processed = 0;
     progress.day_claimed = 0;
     progress.day_distributed = 0;
+    progress.day_investor_pool_target = 0;
+    progress.day_investor_distributed = 0;
+    progress.day_creator_remainder_target = 0;
+    progress.day_creator_distributed = 0;
     progress.dust_carry = 0;
     progress.bump = ctx.bumps.progress;
 

@@ -30,8 +30,15 @@ pub const POLICY_SIZE: usize = 8 + // discriminator
 pub const PROGRESS_SIZE: usize = 8 + // discriminator
     8 +  // last_distribution_ts
     4 +  // cursor
+    4 +  // day_total_investors
+    8 +  // day_total_locked
+    8 +  // day_locked_processed
     8 +  // day_claimed
     8 +  // day_distributed
+    8 +  // day_investor_pool_target
+    8 +  // day_investor_distributed
+    8 +  // day_creator_remainder_target
+    8 +  // day_creator_distributed
     8 +  // dust_carry
     1 +  // bump
     64; // padding
