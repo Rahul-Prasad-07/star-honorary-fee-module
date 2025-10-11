@@ -8,7 +8,7 @@ use cp_amm::{
     state::{Pool, Position},
 };
 
-use crate::{constants::*, error::HonoraryError, state::*};
+use crate::{constants::*, error::HonoraryError, events::*, state::*};
 
 /// Claim accumulated fees from the honorary position into treasury
 ///
@@ -26,6 +26,7 @@ pub struct ClaimFees<'info> {
         seeds = [POLICY_SEED, pool.key().as_ref()],
         bump = policy.bump,
         has_one = quote_mint,
+        has_one = streamflow_program,
     )]
     pub policy: Account<'info, Policy>,
 
@@ -79,6 +80,9 @@ pub struct ClaimFees<'info> {
 
     /// Quote mint (must match policy)
     pub quote_mint: Box<InterfaceAccount<'info, Mint>>,
+
+    /// CHECK: Streamflow program reference stored on policy
+    pub streamflow_program: UncheckedAccount<'info>,
 
     /// Quote treasury (receives claimed fees)
     #[account(
@@ -230,6 +234,11 @@ pub fn handle_claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
             .checked_add(quote_amount)
             .ok_or(HonoraryError::ArithmeticOverflow)?;
     }
+
+    emit!(QuoteFeesClaimed {
+        pool: ctx.accounts.pool.key(),
+        amount: quote_amount,
+    });
 
     msg!("Fees claimed to treasury. Amount: {}", quote_amount);
 

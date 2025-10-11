@@ -5,6 +5,7 @@ declare_id!("9z9a3gkZZk4qZyfLEiN9D9w5m7bSsV6Qdduauj9Ntyt7");
 pub mod constants;
 pub mod error;
 pub mod instructions;
+pub mod events;
 pub mod state;
 pub mod utils;
 
@@ -44,6 +45,7 @@ pub mod honorary_lp {
         daily_cap: u64,
         min_payout: u64,
         y0_launch_timestamp: i64,
+        y0_total_allocation: u64,
         tick_lower_index: i32,
         tick_upper_index: i32,
     ) -> Result<()> {
@@ -53,6 +55,7 @@ pub mod honorary_lp {
             daily_cap,
             min_payout,
             y0_launch_timestamp,
+            y0_total_allocation,
             tick_lower_index,
             tick_upper_index,
         )

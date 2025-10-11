@@ -11,7 +11,7 @@ use cp_amm::{
     state::Pool,
 };
 
-use crate::{constants::*, error::HonoraryError, state::*};
+use crate::{constants::*, error::HonoraryError, events::*, state::*};
 
 /// Initialize the policy and create the quote-only honorary position
 ///
@@ -88,6 +88,9 @@ pub struct InitializePolicy<'info> {
     )]
     pub quote_treasury: Box<InterfaceAccount<'info, TokenAccount>>,
 
+    /// CHECK: Streamflow program whose accounts will be read during crank
+    pub streamflow_program: UncheckedAccount<'info>,
+
     pub token_program: Program<'info, Token2022>,
     pub quote_token_program: Interface<'info, TokenInterface>,
     pub associated_token_program: Program<'info, AssociatedToken>,
@@ -103,6 +106,7 @@ pub fn handle_initialize_policy(
     daily_cap: u64,
     min_payout: u64,
     y0_launch_timestamp: i64,
+    y0_total_allocation: u64,
     tick_lower_index: i32,
     tick_upper_index: i32,
 ) -> Result<()> {
@@ -126,10 +130,12 @@ pub fn handle_initialize_policy(
     policy.pool = ctx.accounts.pool.key();
     policy.creator = ctx.accounts.creator.key();
     policy.quote_mint = ctx.accounts.quote_mint.key();
+    policy.streamflow_program = ctx.accounts.streamflow_program.key();
     policy.investor_fee_share_bps = investor_fee_share_bps;
     policy.daily_cap = daily_cap;
     policy.min_payout = min_payout;
     policy.y0_launch_timestamp = y0_launch_timestamp;
+    policy.y0_total_allocation = y0_total_allocation;
     policy.bump = ctx.bumps.policy;
     policy.validate()?;
 
@@ -211,6 +217,15 @@ pub fn handle_initialize_policy(
     let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, signer);
 
     cp_amm::cpi::create_position(cpi_ctx)?;
+
+    emit!(HonoraryPositionInitialized {
+        pool: policy.pool,
+        policy: policy.key(),
+        quote_mint: policy.quote_mint,
+        investor_fee_share_bps: policy.investor_fee_share_bps,
+        daily_cap: policy.daily_cap,
+        min_payout: policy.min_payout,
+    });
 
     msg!(
         "Honorary position initialized. Policy: {}, Quote mint: {}, Investor share: {}bps",

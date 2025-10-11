@@ -38,6 +38,29 @@ pub fn calculate_pro_rata_payout(
     safe_mul_div(investor_pool, locked_amount, total_locked)
 }
 
+/// Determine eligible investor share in basis points based on locked ratio
+pub fn eligible_investor_share_bps(
+    target_share_bps: u16,
+    total_locked: u64,
+    y0_total_allocation: u64,
+) -> Result<u16> {
+    require!(y0_total_allocation > 0, HonoraryError::InvalidPolicyConfig);
+
+    if total_locked == 0 {
+        return Ok(0);
+    }
+
+    let locked_clamped = total_locked.min(y0_total_allocation);
+    let locked_ratio_bps = safe_mul_div(
+        locked_clamped,
+        crate::constants::BPS_DENOMINATOR,
+        y0_total_allocation,
+    )?;
+
+    let eligible = locked_ratio_bps.min(target_share_bps as u64);
+    Ok(eligible as u16)
+}
+
 /// Safe addition with overflow check
 pub fn safe_add(a: u64, b: u64) -> Result<u64> {
     a.checked_add(b)

@@ -20,10 +20,12 @@ pub const POLICY_SIZE: usize = 8 + // discriminator
     32 + // pool
     32 + // creator
     32 + // quote_mint
+    32 + // streamflow_program
     2 +  // investor_fee_share_bps
     8 +  // daily_cap
     8 +  // min_payout
     8 +  // y0_launch_timestamp
+    8 +  // y0_total_allocation
     1 +  // bump
     64; // padding
 

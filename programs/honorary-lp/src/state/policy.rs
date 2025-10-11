@@ -13,6 +13,9 @@ pub struct Policy {
     /// The quote mint (fees must be in this token only)
     pub quote_mint: Pubkey,
 
+    /// Streamflow program used for vesting account reads
+    pub streamflow_program: Pubkey,
+
     /// Investor share in basis points (e.g., 9000 = 90%)
     pub investor_fee_share_bps: u16,
 
@@ -24,6 +27,9 @@ pub struct Policy {
 
     /// Launch timestamp (Y0) for the vesting schedule
     pub y0_launch_timestamp: i64,
+
+    /// Total investor allocation minted at TGE (Y0 supply)
+    pub y0_total_allocation: u64,
 
     /// PDA bump
     pub bump: u8,
@@ -43,6 +49,14 @@ impl Policy {
         );
         require!(
             self.daily_cap > 0,
+            crate::error::HonoraryError::InvalidPolicyConfig
+        );
+        require!(
+            self.min_payout > 0,
+            crate::error::HonoraryError::InvalidPolicyConfig
+        );
+        require!(
+            self.y0_total_allocation > 0,
             crate::error::HonoraryError::InvalidPolicyConfig
         );
         Ok(())

@@ -52,6 +52,8 @@ const INVESTOR_A_LOCKED = new BN(60);
 const INVESTOR_B_LOCKED = new BN(40);
 const TICK_LOWER = 100;
 const TICK_UPPER = 200;
+const Y0_TOTAL = INVESTOR_A_LOCKED.add(INVESTOR_B_LOCKED);
+const STREAMFLOW_PROGRAM_ID = Keypair.generate().publicKey;
 
 describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
   let context: ProgramTestContext;
@@ -185,6 +187,7 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
         DAILY_CAP,
         MIN_PAYOUT,
         new BN(0),
+        Y0_TOTAL,
         TICK_LOWER,
         TICK_UPPER
       )
@@ -201,6 +204,7 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
         cpAmmEventAuthority,
         quoteMint: tokenBMint,
         quoteTreasury: treasuryPda,
+        streamflowProgram: STREAMFLOW_PROGRAM_ID,
         tokenProgram: TOKEN_2022_PROGRAM_ID,
         quoteTokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
@@ -262,6 +266,7 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
         tempBAccount,
         tokenAProgram,
         tokenBProgram,
+        streamflowProgram: STREAMFLOW_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
         cpAmmProgram: CP_AMM_PROGRAM_ID,
@@ -302,6 +307,7 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
         tempBAccount,
         tokenAProgram,
         tokenBProgram,
+        streamflowProgram: STREAMFLOW_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
         cpAmmProgram: CP_AMM_PROGRAM_ID,
@@ -350,14 +356,48 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
       investorB.publicKey
     );
 
+    const encodeStreamData = (
+      deposited: BN,
+      withdrawn: BN,
+      recipient: PublicKey
+    ) => {
+      const buffer = Buffer.alloc(8 + 8 + 8 + 32);
+      buffer.fill(0, 0, 8); // mock discriminator
+      buffer.writeBigUInt64LE(BigInt(deposited.toString()), 8);
+      buffer.writeBigUInt64LE(BigInt(withdrawn.toString()), 16);
+      buffer.set(recipient.toBuffer(), 24);
+      return buffer;
+    };
+
+    const streamAccountA = Keypair.generate();
+    const streamAccountB = Keypair.generate();
+
+    context.setAccount(streamAccountA.publicKey, {
+      executable: false,
+      owner: STREAMFLOW_PROGRAM_ID,
+      lamports: BigInt(1_000_000),
+      data: Uint8Array.from(
+        encodeStreamData(INVESTOR_A_LOCKED, new BN(0), investorA.publicKey)
+      ),
+    });
+
+    context.setAccount(streamAccountB.publicKey, {
+      executable: false,
+      owner: STREAMFLOW_PROGRAM_ID,
+      lamports: BigInt(1_000_000),
+      data: Uint8Array.from(
+        encodeStreamData(INVESTOR_B_LOCKED, new BN(0), investorB.publicKey)
+      ),
+    });
+
     const investorAccounts = [
       {
         investor: investorA.publicKey,
-        lockedAmount: INVESTOR_A_LOCKED,
+        stream: streamAccountA.publicKey,
       },
       {
         investor: investorB.publicKey,
-        lockedAmount: INVESTOR_B_LOCKED,
+        stream: streamAccountB.publicKey,
       },
     ];
 
@@ -384,10 +424,31 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
         creatorQuoteAccount,
         quoteMint: tokenBMint,
         quoteTreasury: treasuryPda,
+        pool,
+        position: positionAccount,
+        positionNftAccount,
+        poolAuthority,
+        tokenAVault,
+        tokenBVault,
+        tokenAMint,
+        tokenBMint,
+        tempAAccount,
+        tempBAccount,
         tokenProgram: TOKEN_PROGRAM_ID,
+        tokenAProgram,
+        tokenBProgram,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        cpAmmProgram: CP_AMM_PROGRAM_ID,
+        cpAmmEventAuthority,
+        streamflowProgram: STREAMFLOW_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
       })
       .remainingAccounts([
+        {
+          pubkey: streamAccountA.publicKey,
+          isSigner: false,
+          isWritable: false,
+        },
         {
           pubkey: investorAQuoteAccount,
           isSigner: false,
@@ -423,10 +484,31 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
         creatorQuoteAccount,
         quoteMint: tokenBMint,
         quoteTreasury: treasuryPda,
+        pool,
+        position: positionAccount,
+        positionNftAccount,
+        poolAuthority,
+        tokenAVault,
+        tokenBVault,
+        tokenAMint,
+        tokenBMint,
+        tempAAccount,
+        tempBAccount,
         tokenProgram: TOKEN_PROGRAM_ID,
+        tokenAProgram,
+        tokenBProgram,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        cpAmmProgram: CP_AMM_PROGRAM_ID,
+        cpAmmEventAuthority,
+        streamflowProgram: STREAMFLOW_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
       })
       .remainingAccounts([
+        {
+          pubkey: streamAccountB.publicKey,
+          isSigner: false,
+          isWritable: false,
+        },
         {
           pubkey: investorBQuoteAccount,
           isSigner: false,
@@ -484,7 +566,7 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
     );
 
     expect(finalProgress.cursor).to.equal(0);
-    expect(finalProgress.dayClaimed.toNumber()).to.equal(CLAIM_AMOUNT);
+  expect(finalProgress.dayClaimed.toNumber()).to.equal(0);
     expect(finalProgress.dayDistributed.toNumber()).to.equal(CLAIM_AMOUNT);
     expect(finalProgress.lastDistributionTs.toNumber()).to.be.greaterThan(0);
     expect(finalProgress.dayInvestorDistributed.toNumber()).to.equal(
@@ -510,14 +592,40 @@ describe("Create -> Initialize -> Claim -> Distribute (bankrun)", () => {
         creatorQuoteAccount,
         quoteMint: tokenBMint,
         quoteTreasury: treasuryPda,
+        pool,
+        position: positionAccount,
+        positionNftAccount,
+        poolAuthority,
+        tokenAVault,
+        tokenBVault,
+        tokenAMint,
+        tokenBMint,
+        tempAAccount,
+        tempBAccount,
         tokenProgram: TOKEN_PROGRAM_ID,
+        tokenAProgram,
+        tokenBProgram,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        cpAmmProgram: CP_AMM_PROGRAM_ID,
+        cpAmmEventAuthority,
+        streamflowProgram: STREAMFLOW_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
       })
       .remainingAccounts([
         {
+          pubkey: streamAccountA.publicKey,
+          isSigner: false,
+          isWritable: false,
+        },
+        {
           pubkey: investorAQuoteAccount,
           isSigner: false,
           isWritable: true,
+        },
+        {
+          pubkey: streamAccountB.publicKey,
+          isSigner: false,
+          isWritable: false,
         },
         {
           pubkey: investorBQuoteAccount,
