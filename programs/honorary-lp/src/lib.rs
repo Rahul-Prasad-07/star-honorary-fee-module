@@ -1,109 +1,88 @@
 use anchor_lang::prelude::*;
-use anchor_spl::{
-    associated_token::AssociatedToken,
-    token_interface::{Mint, TokenAccount, TokenInterface},
-};
-use cp_amm::{
-    self,
-    program::CpAmm,
-    state::{Pool, Position},
-};
 
-declare_id!("FvtoHMQ2BakPHqGSvCoKmdyDN3rNruPqEZuFqAYCwPjz");
+declare_id!("9z9a3gkZZk4qZyfLEiN9D9w5m7bSsV6Qdduauj9Ntyt7");
 
+pub mod constants;
+pub mod error;
+pub mod instructions;
+pub mod events;
+pub mod state;
+pub mod utils;
+
+use instructions::*;
+
+/// Honorary LP Position Program - Quote-Only Fee Distribution System
+///
+/// Features:
+/// 1. Quote-only fee collection (base fees rejected)
+/// 2. 24h distribution crank with pagination
+/// 3. Pro-rata payouts based on Streamflow vesting locks
+/// 4. Creator remainder distribution
+/// 5. Daily caps and minimum payout thresholds
+///
+/// Security:
+/// - PDA-controlled position ownership
+/// - Time-gated distributions (24h minimum)
+/// - Quote-only validation at position creation
+/// - Safe arithmetic with overflow protection
+/// - Idempotent pagination (cursor-based)
 #[program]
 pub mod honorary_lp {
     use super::*;
 
-    pub fn create_honorary_position(ctx: Context<CreateHonoraryPosition>) -> Result<()> {
-        let pool_key = ctx.accounts.pool.key();
-
-        let seeds = &[
-            b"honorary".as_ref(),
-            pool_key.as_ref(),
-            &[ctx.bumps.authority_pda],
-        ];
-        let signer = &[&seeds[..]];
-
-        let cpi_accounts = cp_amm::cpi::accounts::CreatePositionCtx {
-            owner: ctx.accounts.authority_pda.to_account_info(),
-            position_nft_mint: ctx.accounts.position_mint.to_account_info(),
-            position_nft_account: ctx.accounts.position_token_account.to_account_info(),
-            pool: ctx.accounts.pool.to_account_info(),
-            position: ctx.accounts.position.to_account_info(),
-            pool_authority: ctx.accounts.pool_authority.to_account_info(),
-            payer: ctx.accounts.payer.to_account_info(),
-            token_program: ctx.accounts.token_program.to_account_info(),
-            system_program: ctx.accounts.system_program.to_account_info(),
-            event_authority: ctx.accounts.cp_amm_program.to_account_info(),
-            program: ctx.accounts.cp_amm_program.to_account_info(),
-        };
-
-        let cpi_program = ctx.accounts.cp_amm_program.to_account_info();
-        let cpi_ctx = CpiContext::new_with_signer(cpi_program, cpi_accounts, signer);
-
-        cp_amm::cpi::create_position(cpi_ctx)?;
-
-        Ok(())
+    /// Initialize policy and create quote-only honorary position
+    ///
+    /// Args:
+    /// - investor_fee_share_bps: Investor share in basis points (e.g., 9000 = 90%)
+    /// - daily_cap: Maximum distribution amount per day (in quote token lamports)
+    /// - min_payout: Minimum payout per investor (avoid dust)
+    /// - y0_launch_timestamp: Launch timestamp for vesting schedule
+    /// - tick_lower_index: Lower tick boundary (must ensure quote-only)
+    /// - tick_upper_index: Upper tick boundary (must ensure quote-only)
+    pub fn initialize_policy(
+        ctx: Context<InitializePolicy>,
+        investor_fee_share_bps: u16,
+        daily_cap: u64,
+        min_payout: u64,
+        y0_launch_timestamp: i64,
+        y0_total_allocation: u64,
+        tick_lower_index: i32,
+        tick_upper_index: i32,
+    ) -> Result<()> {
+        instructions::handle_initialize_policy(
+            ctx,
+            investor_fee_share_bps,
+            daily_cap,
+            min_payout,
+            y0_launch_timestamp,
+            y0_total_allocation,
+            tick_lower_index,
+            tick_upper_index,
+        )
     }
-}
 
-#[derive(Accounts)]
-pub struct CreateHonoraryPosition<'info> {
-    #[account(mut)]
-    pub payer: Signer<'info>,
+    /// Claim accumulated fees from position to treasury
+    ///
+    /// Permissionless: Anyone can call to claim fees
+    /// Security: Fails if any base token fees detected
+    pub fn claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
+        instructions::handle_claim_fees(ctx)
+    }
 
-    #[account(seeds = [b"honorary", pool.key().as_ref()], bump)]
-    pub authority_pda: SystemAccount<'info>,
-
-    #[account(mut)]
-    pub pool: AccountLoader<'info, Pool>,
-
-    #[account(
-        init,
-        seeds = [
-            cp_amm::constants::seeds::POSITION_PREFIX.as_ref(),
-            position_mint.key().as_ref()
-        ],
-        bump,
-        payer = payer,
-        space = 8 + Position::INIT_SPACE
-    )]
-    pub position: AccountLoader<'info, Position>,
-
-    /// CHECK: pool authority
-    #[account(address = cp_amm::const_pda::pool_authority::ID)]
-    pub pool_authority: UncheckedAccount<'info>,
-
-    #[account(
-        init,
-        signer,
-        payer = payer,
-        mint::token_program = token_program,
-        mint::decimals = 0,
-        mint::authority = pool_authority,
-        mint::freeze_authority = pool,
-        extensions::metadata_pointer::authority = pool_authority,
-        extensions::metadata_pointer::metadata_address = position_mint,
-        extensions::close_authority::authority = pool_authority,
-    )]
-    pub position_mint: Box<InterfaceAccount<'info, Mint>>,
-
-    #[account(
-        init,
-        seeds = [cp_amm::constants::seeds::POSITION_NFT_ACCOUNT_PREFIX.as_ref(), position_mint.key().as_ref()],
-        token::mint = position_mint,
-        token::authority = authority_pda,
-        token::token_program = token_program,
-        payer = payer,
-        bump,
-    )]
-    pub position_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
-
-    pub token_program: Interface<'info, TokenInterface>,
-    pub associated_token_program: Program<'info, AssociatedToken>,
-    pub system_program: Program<'info, System>,
-
-    #[account(address = cp_amm::ID)]
-    pub cp_amm_program: Program<'info, CpAmm>,
+    /// Distribute fees to investors (with pagination support)
+    ///
+    /// Cranking mechanism:
+    /// 1. First call: validates 24h gate, starts new distribution cycle
+    /// 2. Subsequent calls: process batches of investors (up to MAX_INVESTORS_PER_CALL)
+    /// 3. Final call: distributes remainder to creator
+    ///
+    /// Args:
+    /// - investor_accounts: Batch of investors with locked amounts from Streamflow
+    pub fn distribute_fees<'info>(
+        ctx: Context<'_, '_, '_, 'info, DistributeFees<'info>>,
+        params: DistributeFeesParams,
+        investor_accounts: Vec<InvestorDistribution>,
+    ) -> Result<()> {
+        instructions::handle_distribute_fees(ctx, params, investor_accounts)
+    }
 }
