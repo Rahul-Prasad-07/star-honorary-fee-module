@@ -761,6 +761,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cp-amm"
+version = "0.1.4"
+source = "git+https://github.com/MeteoraAg/damm-v2.git?rev=b6453348b87105d143bd1d98a1dbdd0a3774bd50#b6453348b87105d143bd1d98a1dbdd0a3774bd50"
+dependencies = [
+ "anchor-lang",
+ "anchor-spl",
+ "bytemuck",
+ "const-crypto",
+ "num",
+ "num-traits",
+ "num_enum",
+ "ruint",
+ "spl-token-metadata-interface",
+ "static_assertions",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1057,7 +1074,7 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "anchor-spl",
- "cp-amm",
+ "cp-amm 0.1.4 (git+https://github.com/MeteoraAg/damm-v2.git?rev=b6453348b87105d143bd1d98a1dbdd0a3774bd50)",
  "ruint",
 ]
 
@@ -1763,7 +1780,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "cp-amm",
+ "cp-amm 0.1.4",
 ]
 
 [[package]]

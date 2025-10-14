@@ -21,7 +21,7 @@ local = []
 [dependencies]
 anchor-lang = "0.31.0"
 anchor-spl = "0.31.0"
-cp-amm = { path = "../cp-amm", features = ["cpi"] }
+cp-amm = { git = "https://github.com/MeteoraAg/damm-v2.git", rev = "b6453348b87105d143bd1d98a1dbdd0a3774bd50", features = ["cpi"] }
 ruint = "1.12.3"
 
 
