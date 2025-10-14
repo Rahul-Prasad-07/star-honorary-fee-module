@@ -6,11 +6,9 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-cp_amm = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG"
 honorary_lp = "9z9a3gkZZk4qZyfLEiN9D9w5m7bSsV6Qdduauj9Ntyt7"
 
 [programs.devnet]
-cp_amm = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG"
 honorary_lp = "9z9a3gkZZk4qZyfLEiN9D9w5m7bSsV6Qdduauj9Ntyt7"
 
 [registry]

@@ -207,7 +207,7 @@ Configuration:
 ### For Developers (General Usage)
 
 1. **Import the Program**: Add `honorary-lp` to your Anchor workspace
-2. **Derive PDAs**: Use SDK helpers to calculate deterministic addresses
+2. **Derive PDAs**: Use/Implement SDK helpers to calculate deterministic addresses
 3. **Initialize Once**: Call `initialize_policy` with your distribution parameters
 4. **Crank Daily**: Anyone can call `distribute_fees` once per 24h period
 5. **Monitor Events**: Subscribe to distribution events for transparency
@@ -289,7 +289,6 @@ const crankDistribution = async (poolId: PublicKey) => {
   - `min_payout`: Minimum payout per investor (dust threshold)
   - `y0_total_allocation`: Initial total investment amount
 - **Pool Details**: CP-AMM pool pubkey, position NFT, token mints
-
 ---
 
 ## 🔧 Technical Details
@@ -450,7 +449,7 @@ anchor idl init --filepath target/idl/honorary_lp.json [PROGRAM_ID]
 
 ---
 
-## 📞 Contact & Bounty Fulfillment
+## Bounty Fulfillment
 
 This submission **completely fulfills** Star's DAMM v2 Honorary Quote-Only Fee Position + 24h Distribution Crank bounty:
 
